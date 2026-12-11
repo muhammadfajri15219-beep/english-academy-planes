@@ -1,0 +1,6 @@
+{
+  "name": "Sky Explorers: How Do Planes Fly?",
+  "description": "Interactive 3D English Academy learning game following Runner C Unit A Lesson 6 (Getting Around: How Do Planes Fly?) with native speaker voice, workbook missions, and 3D flight simulation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
