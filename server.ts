@@ -36,13 +36,13 @@ async function startServer(): Promise<void> {
 
     try {
       const result = await synthesizeGeminiSpeech({ text, voiceName, style });
-      const wavBuffer = Buffer.from(result.audioBase64, "base64");
-      res.setHeader("Content-Type", "audio/wav");
+      const audioBuffer = Buffer.from(result.audioBase64, "base64");
+      res.setHeader("Content-Type", result.mimeType);
       res.setHeader(
         "Cache-Control",
         "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400"
       );
-      res.status(200).send(wavBuffer);
+      res.status(200).send(audioBuffer);
     } catch (error) {
       if (error instanceof TtsHttpError) {
         res.status(error.statusCode).json({

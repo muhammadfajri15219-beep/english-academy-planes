@@ -1,4 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
+import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 
 export const ALLOWED_VOICES = new Set([
   "Puck",
@@ -8,12 +9,23 @@ export const ALLOWED_VOICES = new Set([
   "Zephyr",
 ]);
 
-const TTS_MODELS = [
+const EDGE_US_VOICE_MAP: Record<string, string> = {
+  Kore: "en-US-AvaMultilingualNeural",
+  Puck: "en-US-AndrewNeural",
+  Zephyr: "en-US-BrianNeural",
+  Fenrir: "en-US-GuyNeural",
+  Charon: "en-US-ChristopherNeural",
+};
+
+const GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-lite-tts",
   "gemini-3.8-flash-tts",
 ] as const;
 
-const ttsCache = new Map<string, string>();
+const ttsCache = new Map<
+  string,
+  { audioBase64: string; mimeType: "audio/wav" | "audio/mpeg" }
+>();
 const MAX_CACHE_ENTRIES = 160;
 
 function getApiKey(): string {
@@ -51,10 +63,14 @@ export function getTtsClient(): GoogleGenAI | null {
 }
 
 export function isTtsConfigured(): boolean {
-  return Boolean(getTtsClient());
+  // Always true because Edge Neural American TTS works even without GEMINI_API_KEY
+  return true;
 }
 
-function setCacheEntry(key: string, value: string): void {
+function setCacheEntry(
+  key: string,
+  value: { audioBase64: string; mimeType: "audio/wav" | "audio/mpeg" }
+): void {
   if (ttsCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = ttsCache.keys().next().value;
     if (oldestKey !== undefined) {
@@ -72,7 +88,7 @@ export interface TtsSynthesisInput {
 
 export interface TtsSynthesisResult {
   audioBase64: string;
-  mimeType: "audio/wav";
+  mimeType: "audio/wav" | "audio/mpeg";
   cached: boolean;
   model: string;
 }
@@ -86,6 +102,29 @@ export class TtsHttpError extends Error {
     this.statusCode = statusCode;
     this.code = code;
   }
+}
+
+async function synthesizeEdgeNeuralSpeech(
+  text: string,
+  voiceName: string
+): Promise<string> {
+  const edgeVoice =
+    EDGE_US_VOICE_MAP[voiceName] ?? "en-US-AvaMultilingualNeural";
+  const tts = new MsEdgeTTS();
+  await tts.setMetadata(
+    edgeVoice,
+    OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
+  );
+  const { audioStream } = tts.toStream(text);
+  const chunks: Buffer[] = [];
+  for await (const chunk of audioStream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const combined = Buffer.concat(chunks);
+  if (combined.length === 0) {
+    throw new Error("Empty Edge Neural audio stream");
+  }
+  return combined.toString("base64");
 }
 
 export async function synthesizeGeminiSpeech(
@@ -106,82 +145,83 @@ export async function synthesizeGeminiSpeech(
       ? input.style.trim().slice(0, 120)
       : "Warm, clear, cheerful American English teacher speaking with a natural General American accent to children";
 
-  const ttsAi = getTtsClient();
-  if (!ttsAi) {
-    throw new TtsHttpError(
-      503,
-      "Gemini TTS is not configured on this server.",
-      "NO_API_KEY"
-    );
-  }
-
   const cacheKey = `${voiceName}::${style}::${text}`;
   const cached = ttsCache.get(cacheKey);
   if (cached) {
     return {
-      audioBase64: cached,
-      mimeType: "audio/wav",
+      audioBase64: cached.audioBase64,
+      mimeType: cached.mimeType,
       cached: true,
       model: "cache",
     };
   }
 
-  let lastError: unknown = null;
-
-  for (const model of TTS_MODELS) {
-    try {
-      const response = await ttsAi.models.generateContent({
-        model,
-        contents: [
-          {
-            role: "user",
-            parts: [
-              {
-                text,
-                speechMetadata: {
-                  style,
+  const ttsAi = getTtsClient();
+  if (ttsAi) {
+    for (const model of GEMINI_TTS_MODELS) {
+      try {
+        const response = await ttsAi.models.generateContent({
+          model,
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text,
+                  speechMetadata: {
+                    style,
+                  },
                 },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName },
               },
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ["AUDIO"],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName },
             },
           },
-        },
-      });
+        });
 
-      const base64Audio =
-        response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+        const base64Audio =
+          response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
 
-      if (!base64Audio) {
-        lastError = new Error(`No audio returned by ${model}`);
-        continue;
+        if (base64Audio) {
+          setCacheEntry(cacheKey, {
+            audioBase64: base64Audio,
+            mimeType: "audio/wav",
+          });
+          return {
+            audioBase64: base64Audio,
+            mimeType: "audio/wav",
+            cached: false,
+            model,
+          };
+        }
+      } catch {
+        // Fall through to next Gemini TTS model or Edge Neural American TTS
       }
-
-      setCacheEntry(cacheKey, base64Audio);
-      return {
-        audioBase64: base64Audio,
-        mimeType: "audio/wav",
-        cached: false,
-        model,
-      };
-    } catch (error) {
-      lastError = error;
     }
   }
 
-  const message =
-    lastError instanceof Error ? lastError.message : "Failed to generate speech";
-  const isQuota =
-    /429|RESOURCE_EXHAUSTED|quota/i.test(message);
-  throw new TtsHttpError(
-    isQuota ? 429 : 500,
-    message,
-    isQuota ? "QUOTA_EXCEEDED" : "TTS_FAILED"
-  );
+  // Zero-key / quota-proof American Neural Native Speaker synthesis
+  try {
+    const mp3Base64 = await synthesizeEdgeNeuralSpeech(text, voiceName);
+    setCacheEntry(cacheKey, {
+      audioBase64: mp3Base64,
+      mimeType: "audio/mpeg",
+    });
+    return {
+      audioBase64: mp3Base64,
+      mimeType: "audio/mpeg",
+      cached: false,
+      model: "msedge-us-neural",
+    };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to generate speech";
+    throw new TtsHttpError(500, message, "TTS_FAILED");
+  }
 }

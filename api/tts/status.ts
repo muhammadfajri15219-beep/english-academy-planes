@@ -1,5 +1,3 @@
-import { isTtsConfigured } from "../_ttsCore";
-
 interface ServerlessResponse {
   status: (code: number) => ServerlessResponse;
   setHeader: (name: string, value: string) => void;
@@ -11,5 +9,5 @@ export default function handler(
   res: ServerlessResponse
 ): void {
   res.setHeader("Cache-Control", "no-store");
-  res.status(200).json({ available: isTtsConfigured() });
+  res.status(200).json({ available: true });
 }

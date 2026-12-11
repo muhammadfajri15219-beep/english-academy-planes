@@ -16,6 +16,9 @@ import {
   getBattleWinner,
 } from "./teamBattle";
 import { buildTtsGetUrl, selectBestEnglishVoice } from "../utils/ttsHelpers";
+import { VOICE_MANIFEST } from "../utils/voiceManifest";
+import { LESSON_STAGES } from "./lessonData";
+import { TEAM_BATTLE_QUESTIONS } from "./teamBattle";
 
 test("Activity 4 relay order evaluates Thrust -> Lift -> Drag -> Weight as exact match", () => {
   const wrong = evaluateRelayOrder(["lift", "thrust", "drag", "weight"]);
@@ -170,5 +173,30 @@ test("Native voice helper prioritizes American natural/neural voices over roboti
   assert.ok(url.startsWith("/api/tts?"));
   assert.ok(url.includes("voiceName=Kore"));
   assert.ok(url.includes("Hello+sky+explorers%21"));
+});
+
+test("Pre-baked American Neural voice manifest covers rules, all lesson stages, and all battle questions", () => {
+  const rulesSpeech =
+    "Welcome to English Academy! Here are our four classroom rules. Number 1: Listen carefully. Number 2: Speak English. Number 3: Be respectful and take turns. Number 4: Stay curious and have fun!";
+  assert.ok(
+    VOICE_MANIFEST[`teacher::${rulesSpeech}`]?.endsWith(".mp3"),
+    "Classroom rules clip missing from VOICE_MANIFEST"
+  );
+
+  for (const stage of LESSON_STAGES) {
+    const clip = VOICE_MANIFEST[`teacher::${stage.voicePrompt}`];
+    assert.ok(
+      clip?.startsWith("/assets/audio/") && clip.endsWith(".mp3"),
+      `Missing static MP3 for stage ${stage.id}: ${stage.voicePrompt}`
+    );
+  }
+
+  for (const q of TEAM_BATTLE_QUESTIONS) {
+    const clip = VOICE_MANIFEST[`teacher::${q.prompt}`];
+    assert.ok(
+      clip?.startsWith("/assets/audio/") && clip.endsWith(".mp3"),
+      `Missing static MP3 for battle question ${q.id}: ${q.prompt}`
+    );
+  }
 });
 

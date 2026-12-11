@@ -1,4 +1,5 @@
 import { buildTtsGetUrl, selectBestEnglishVoice } from "./ttsHelpers";
+import { VOICE_MANIFEST } from "./voiceManifest";
 
 export type VoicePersona = "teacher" | "otis" | "adit" | "pilot";
 
@@ -9,7 +10,7 @@ interface VoiceConfig {
   rate: number;
 }
 
-const TTS_CACHE_STORAGE_NAME = "sky-explorers-tts-us-v2";
+const TTS_CACHE_STORAGE_NAME = "sky-explorers-tts-us-v3";
 
 const PERSONA_MAP: Record<VoicePersona, VoiceConfig> = {
   teacher: {
@@ -280,9 +281,18 @@ class AudioAndVoiceEngine {
       return;
     }
 
+    // 1. Pre-baked static American Neural MP3 served directly from Vercel CDN (zero API/quota dependency)
+    const staticClipUrl =
+      VOICE_MANIFEST[cacheKey] ?? VOICE_MANIFEST[`teacher::${text}`];
+    if (staticClipUrl) {
+      this.audioCache.set(cacheKey, staticClipUrl);
+      await this.playAudioUrl(staticClipUrl, token);
+      return;
+    }
+
     const requestUrl = buildTtsGetUrl(text, config.voiceName, config.style);
 
-    // Check persistent Cache API first (zero network/quota cost across reloads)
+    // 2. Check persistent Cache API (zero network/quota cost across reloads)
     const persistedUrl = await this.getPersistentCachedAudio(requestUrl);
     if (token !== this.activeToken) return;
     if (persistedUrl) {
@@ -296,7 +306,7 @@ class AudioAndVoiceEngine {
 
     if (canUseServer) {
       try {
-        // CDN-friendly GET endpoint returns audio/wav cached by Vercel Edge Network
+        // 3. Server-side American Neural TTS (Gemini TTS -> Edge Neural MP3 fallback)
         const res = await fetch(requestUrl);
 
         if (token !== this.activeToken) return;
@@ -308,11 +318,9 @@ class AudioAndVoiceEngine {
           this.audioCache.set(cacheKey, url);
           await this.playAudioUrl(url, token);
           return;
-        } else {
-          this.geminiTtsAvailable = false;
         }
       } catch {
-        this.geminiTtsAvailable = false;
+        // Fall through to browser speech only when offline or server unreachable
       }
     }
 
